@@ -214,7 +214,7 @@ const getSecretValue = async <T>(
   return readSecretValue<T>(raw, format);
 };
 
-// One implementation serves both overloads. Callers see Promise<T> or Promise<Uint8Array>, not the union.
+// One implementation serves three call signatures. Callers see Promise<Uint8Array>, Promise<T>, or Promise<string>.
 const getSecretValueOverload = getSecretValue as GetSecretValue;
 
 /**

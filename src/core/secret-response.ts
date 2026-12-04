@@ -149,6 +149,7 @@ const readJsonSecret = <T>(raw: SecretResponse): T => {
   }
 
   if (typeof raw.SecretString !== 'string') {
+    // The extension already parsed this JSON value. The caller type parameter is T.
     return raw.SecretString as T;
   }
 
@@ -269,6 +270,7 @@ const isSecretResponse = (value: unknown): value is SecretResponse => {
     return false;
   }
 
+  // value is a non-null object. Read its fields as unknown before the shape check decides the guard.
   const record = value as Record<string, unknown>;
 
   if (typeof record.Name !== 'string' || typeof record.ARN !== 'string') {

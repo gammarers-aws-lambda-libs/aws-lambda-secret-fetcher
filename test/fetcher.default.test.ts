@@ -47,7 +47,7 @@ describe('secretFetcher.getSecretValue', () => {
       }),
     });
 
-    const result = await secretFetcher.getSecretValue<{ username: string; password: string }>('test-secret');
+    const result = await secretFetcher.getSecretValue<{ username: string; password: string }>('test-secret', { format: 'json' });
     expect(result).toEqual({ username: 'admin', password: 'secret' });
   });
 
@@ -61,7 +61,7 @@ describe('secretFetcher.getSecretValue', () => {
       }),
     });
 
-    const result = await secretFetcher.getSecretValue<string[]>('test-secret');
+    const result = await secretFetcher.getSecretValue<string[]>('test-secret', { format: 'json' });
     expect(result).toEqual(['alpha', 'beta', 'gamma']);
   });
 
@@ -76,7 +76,7 @@ describe('secretFetcher.getSecretValue', () => {
       }),
     });
 
-    const result = await secretFetcher.getSecretValue<Array<{ name: string; key: string }>>('test-secret');
+    const result = await secretFetcher.getSecretValue<Array<{ name: string; key: string }>>('test-secret', { format: 'json' });
     expect(result).toEqual(apiKeys);
   });
 
@@ -91,7 +91,7 @@ describe('secretFetcher.getSecretValue', () => {
       }),
     });
 
-    const result = await secretFetcher.getSecretValue<typeof credentials>('test-secret');
+    const result = await secretFetcher.getSecretValue<typeof credentials>('test-secret', { format: 'json' });
     expect(result).toEqual(credentials);
   });
 
@@ -105,7 +105,7 @@ describe('secretFetcher.getSecretValue', () => {
       }),
     });
 
-    const result = await secretFetcher.getSecretValue<number>('test-secret');
+    const result = await secretFetcher.getSecretValue<number>('test-secret', { format: 'json' });
     expect(result).toBe(12345);
   });
 
@@ -119,7 +119,7 @@ describe('secretFetcher.getSecretValue', () => {
       }),
     });
 
-    const result = await secretFetcher.getSecretValue<number>('test-secret');
+    const result = await secretFetcher.getSecretValue<number>('test-secret', { format: 'json' });
     expect(result).toBe(0);
   });
 
@@ -133,7 +133,7 @@ describe('secretFetcher.getSecretValue', () => {
       }),
     });
 
-    const result = await secretFetcher.getSecretValue<boolean>('test-secret');
+    const result = await secretFetcher.getSecretValue<boolean>('test-secret', { format: 'json' });
     expect(result).toBe(true);
   });
 
@@ -147,7 +147,7 @@ describe('secretFetcher.getSecretValue', () => {
       }),
     });
 
-    const result = await secretFetcher.getSecretValue<boolean>('test-secret');
+    const result = await secretFetcher.getSecretValue<boolean>('test-secret', { format: 'json' });
     expect(result).toBe(false);
   });
 
@@ -161,7 +161,7 @@ describe('secretFetcher.getSecretValue', () => {
       }),
     });
 
-    const result = await secretFetcher.getSecretValue<unknown[]>('test-secret');
+    const result = await secretFetcher.getSecretValue<unknown[]>('test-secret', { format: 'json' });
     expect(result).toEqual([]);
   });
 
@@ -222,8 +222,110 @@ describe('secretFetcher.getSecretValue', () => {
       }),
     });
 
-    const result = await secretFetcher.getSecretValue<number>('test-secret');
+    const result = await secretFetcher.getSecretValue<number>('test-secret', { format: 'json' });
     expect(result).toBe(12345);
+  });
+
+  test('should return numeric text unchanged when format is omitted', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ARN: 'arn:aws:secretsmanager:us-east-1:123456789012:secret:test',
+        Name: 'test-secret',
+        SecretString: '12345',
+      }),
+    });
+
+    const result = await secretFetcher.getSecretValue('test-secret');
+    expect(result).toBe('12345');
+  });
+
+  test('should return numeric text unchanged when format is string', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ARN: 'arn:aws:secretsmanager:us-east-1:123456789012:secret:test',
+        Name: 'test-secret',
+        SecretString: '12345',
+      }),
+    });
+
+    const result = await secretFetcher.getSecretValue('test-secret', { format: 'string' });
+    expect(result).toBe('12345');
+  });
+
+  test('should return JSON object text unchanged when format is omitted', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ARN: 'arn:aws:secretsmanager:us-east-1:123456789012:secret:test',
+        Name: 'test-secret',
+        SecretString: '{"username":"admin"}',
+      }),
+    });
+
+    const result = await secretFetcher.getSecretValue('test-secret');
+    expect(result).toBe('{"username":"admin"}');
+  });
+
+  test('should omit prototype pollution keys when format is json', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ARN: 'arn:aws:secretsmanager:us-east-1:123456789012:secret:test',
+        Name: 'test-secret',
+        SecretString: '{"username":"admin","__proto__":{"admin":true},"prototype":1,"constructor":{"prototype":{"polluted":true}}}',
+      }),
+    });
+
+    const result = await secretFetcher.getSecretValue<{ username: string }>('test-secret', { format: 'json' });
+    expect(result).toEqual({ username: 'admin' });
+  });
+
+  test('should throw when format is json and SecretString is not JSON', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ARN: 'arn:aws:secretsmanager:us-east-1:123456789012:secret:test',
+        Name: 'test-secret',
+        SecretString: '{not-valid-json',
+      }),
+    });
+
+    const error = await secretFetcher.getSecretValue('test-secret', { format: 'json' }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(SecretFetcherResponseError);
+    expect(error).toMatchObject({ message: 'format json requires JSON SecretString' });
+  });
+
+  test('should throw when format is string and SecretString is already parsed', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ARN: 'arn:aws:secretsmanager:us-east-1:123456789012:secret:test',
+        Name: 'test-secret',
+        SecretString: 12345,
+      }),
+    });
+
+    const error = await secretFetcher.getSecretValue('test-secret', { format: 'string' }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(SecretFetcherResponseError);
+    expect(error).toMatchObject({ message: 'format string requires a string SecretString' });
+  });
+
+  test('should throw when format is json and the secret is binary', async () => {
+    const encoded = Buffer.from([0x00, 0x01, 0xff, 0x10]).toString('base64');
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ARN: 'arn:aws:secretsmanager:us-east-1:123456789012:secret:test',
+        Name: 'test-secret',
+        SecretBinary: encoded,
+      }),
+    });
+
+    const error = await secretFetcher.getSecretValue('test-secret', { format: 'json' }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(SecretFetcherResponseError);
+    expect(error).toMatchObject({ message: 'SecretBinary requires format binary' });
   });
 
   test('should throw when VersionId is not a string', async () => {
@@ -327,7 +429,7 @@ describe('secretFetcher.getSecretValue', () => {
       }),
     });
 
-    const result = await secretFetcher.getSecretValue<Array<{ name: string; key: string }>>('test-secret');
+    const result = await secretFetcher.getSecretValue<Array<{ name: string; key: string }>>('test-secret', { format: 'json' });
     expect(result).toEqual(apiKeys);
   });
 

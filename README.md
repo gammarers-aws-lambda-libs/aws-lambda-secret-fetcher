@@ -14,15 +14,15 @@ A TypeScript library that fetches secrets from AWS Secrets Manager through the [
 - Resolves the session token on every fetch from `sessionTokenProvider`, or from `AWS_SESSION_TOKEN` when that option is omitted
 - Resolves the extension port from `extensionHttpPort`, then `PARAMETERS_SECRETS_EXTENSION_HTTP_PORT`, then `2773`
 - Retries timeouts, network errors, and transient HTTP responses, including the extension not-ready response
-- Parses JSON string secrets and returns other strings unchanged, including PEM text
-- Returns arrays, objects, numbers, and booleans that the extension already placed in `SecretString`
+- Returns `SecretString` as text when `format` is omitted or `string`, including PEM text and numeric text such as `12345`
+- Parses `SecretString` as JSON when `format` is `json`, including an array, object, number, or boolean the extension already placed there, and drops prototype-pollution keys
 - Treats a null `SecretString` or `SecretBinary` as an omitted field
 - Decodes `SecretBinary` from standard base64 into `Uint8Array` when `format` is `binary`
 - Supports `versionId` and `versionStage` for a specific secret version or staging label
 
 ## How it works
 
-Run this library inside an AWS Lambda function that has the Parameters and Secrets Lambda Extension layer attached. On every call, `getSecretValue` resolves the session token from `sessionTokenProvider` or, when that option is omitted, from `AWS_SESSION_TOKEN`. It does not cache the token. It requests `http://localhost:{port}/secretsmanager/get`, and retries while the extension is not ready. The payload must contain exactly one secret value. `SecretString` may be a non-empty string, or an array, object, number, or boolean that the extension already parsed. `SecretBinary` may be a non-empty standard base64 string. The unused field may be omitted or null. A string is returned as parsed JSON when the text is JSON, and as the original string otherwise. An already parsed value is returned as-is. Set `format` to `binary` to decode `SecretBinary` as `Uint8Array`. Without `format`, a binary secret is rejected.
+Run this library inside an AWS Lambda function that has the Parameters and Secrets Lambda Extension layer attached. On every call, `getSecretValue` resolves the session token from `sessionTokenProvider` or, when that option is omitted, from `AWS_SESSION_TOKEN`. It does not cache the token. It requests `http://localhost:{port}/secretsmanager/get`, and retries while the extension is not ready. The payload must contain exactly one secret value. `SecretString` may be a non-empty string, or an array, object, number, or boolean that the extension already parsed. `SecretBinary` may be a non-empty standard base64 string. The unused field may be omitted or null. When `format` is omitted or `string`, `SecretString` is returned as text. When `format` is `json`, string text is parsed with `quiet-json-parser`, which drops prototype-pollution keys, and an array, object, number, or boolean already placed in `SecretString` is returned as-is. Text that is not JSON is rejected. Set `format` to `binary` to decode `SecretBinary` as `Uint8Array`. Any other format rejects a binary secret. `format: 'string'` rejects a non-string `SecretString`.
 
 If the session token is missing or blank, the call throws `SecretFetcherSessionTokenError` and does not contact the extension. A `sessionTokenProvider` result that is not a string throws the same error. Check a specific `SecretFetcher*Error` subclass before the `SecretFetcherError` base class.
 
@@ -54,7 +54,7 @@ import { secretFetcher } from 'aws-lambda-secret-fetcher';
 const apiKey = await secretFetcher.getSecretValue('my-api-key');
 ```
 
-Pass a type argument when the secret is JSON. Set `format` to `binary` for a binary secret.
+Set `format` to `json` and pass a type argument when the secret is JSON. Set `format` to `binary` for a binary secret. Omitted `format` returns the secret text.
 
 ```typescript
 import { secretFetcher } from 'aws-lambda-secret-fetcher';
@@ -65,7 +65,9 @@ interface DbCredentials {
   host: string;
 }
 
-const credentials = await secretFetcher.getSecretValue<DbCredentials>('my-db-credentials');
+const credentials = await secretFetcher.getSecretValue<DbCredentials>('my-db-credentials', {
+  format: 'json',
+});
 console.log(credentials.username);
 
 const certificate = await secretFetcher.getSecretValue('my-binary-secret', {
@@ -122,7 +124,7 @@ const rotated = await secretFetcher.getSecretValue('my-secret', {
 | `retries` | `number` | `3` | Maximum number of attempts (including the first request) |
 | `baseBackoffMs` | `number` | `300` | Base delay in milliseconds for backoff between retries |
 | `sessionTokenProvider` | `SessionTokenProvider` | read `AWS_SESSION_TOKEN` | Called on every fetch. Return the Lambda session token. A blank or non-string result throws `SecretFetcherSessionTokenError`. Exceptions from the provider propagate. |
-| `format` | `SecretValueFormat` | _(omitted)_ | Set to `binary` to decode `SecretBinary` as `Uint8Array`. When omitted, `SecretString` is returned and `SecretBinary` throws `SecretFetcherResponseError`. |
+| `format` | `SecretValueFormat` | `string` | `string` returns `SecretString` text. `json` parses JSON. `binary` decodes `SecretBinary` as `Uint8Array`. A mismatch throws `SecretFetcherResponseError`. |
 
 ## Requirements
 

@@ -5,9 +5,9 @@ import {
   resolveExtensionHttpPort,
   type SessionTokenProvider,
 } from './core/extension-http';
-import { readSecretValue } from './core/secret-response';
+import { readSecretValue, SECRET_VALUE_FORMAT, type SecretValueFormat } from './core/secret-response';
 
-export type { SessionTokenProvider };
+export type { SecretValueFormat, SessionTokenProvider };
 
 /**
  * HTTP status the extension returns while it is still starting.
@@ -68,9 +68,21 @@ export interface GetSecretValueOptions {
 }
 
 /**
- * Format value that decodes `SecretBinary` as `Uint8Array`.
+ * Options that return `SecretString` as text.
+ * JSON text is not parsed.
  */
-export type SecretValueFormat = 'binary';
+export interface GetSecretValueStringOptions extends GetSecretValueOptions {
+  /** Return `SecretString` as text. */
+  format?: typeof SECRET_VALUE_FORMAT.STRING;
+}
+
+/**
+ * Options that parse `SecretString` as JSON.
+ */
+export interface GetSecretValueJsonOptions extends GetSecretValueOptions {
+  /** Parse `SecretString` as JSON. */
+  format: typeof SECRET_VALUE_FORMAT.JSON;
+}
 
 /**
  * Options for fetching a binary secret.
@@ -78,12 +90,12 @@ export type SecretValueFormat = 'binary';
  */
 export interface GetSecretValueBinaryOptions extends GetSecretValueOptions {
   /** Decode `SecretBinary` as `Uint8Array`. */
-  format: SecretValueFormat;
+  format: typeof SECRET_VALUE_FORMAT.BINARY;
 }
 
 /**
  * Fetches a secret from the Lambda extension.
- * `format: 'binary'` returns decoded bytes. Omitting `format` returns `SecretString`.
+ * `format` selects text, JSON, or binary. Omitting `format` returns `SecretString` text.
  */
 interface GetSecretValue {
   /**
@@ -104,35 +116,51 @@ interface GetSecretValue {
    */
   (name: string, options: GetSecretValueBinaryOptions): Promise<Uint8Array>;
   /**
-   * Fetches a string or JSON secret from the AWS Lambda Parameters and Secrets Extension.
+   * Fetches a JSON secret from the AWS Lambda Parameters and Secrets Extension.
    *
    * @param name - Secret name (identifier) to fetch
-   * @param options - Optional port, version, timeout, retry, backoff, and session token settings
-   * @returns For a string SecretString, valid JSON parsed as T, otherwise the original string.
-   * For SecretString that is already an array, object, number, or boolean, that value.
+   * @param options - Port, version, timeout, retry, backoff, session token, and `format: 'json'`
+   * @returns `SecretString` parsed as JSON. An array, object, number, or boolean already placed in `SecretString` is returned as T.
    * @throws {import('./core/errors').SecretFetcherSessionTokenError} If the session token is missing, blank, or not a string
    * @throws {import('./core/errors').SecretFetcherPortError} If the extension HTTP port is invalid
-   * @throws {import('./core/errors').SecretFetcherResponseError} If the payload is `SecretBinary` or the response format is invalid
+   * @throws {import('./core/errors').SecretFetcherResponseError} If the payload is `SecretBinary`, the text is not JSON, or the response format is invalid
    * @throws {import('strict-env-resolver').StrictEnvValidationError} If an environment variable value is invalid
    * @throws {import('fetch-retrier').FetchRetrierHttpError} On non-retriable HTTP responses or after the last retriable attempt
    * @throws {import('fetch-retrier').FetchRetrierNetworkError} On network failures after the last attempt
    * @throws {import('fetch-retrier').FetchRetrierAbortError} On per-attempt timeout after the last attempt
    * @throws {import('fetch-retrier').FetchRetrierInvalidOptionsError} If retries, timeoutMs, or baseBackoffMs are invalid
    */
-  <T = string>(name: string, options?: GetSecretValueOptions): Promise<T>;
+  <T = unknown>(name: string, options: GetSecretValueJsonOptions): Promise<T>;
+  /**
+   * Fetches a text secret from the AWS Lambda Parameters and Secrets Extension.
+   *
+   * @param name - Secret name (identifier) to fetch
+   * @param options - Optional port, version, timeout, retry, backoff, session token, and `format: 'string'`
+   * @returns `SecretString` text. JSON text is not parsed.
+   * @throws {import('./core/errors').SecretFetcherSessionTokenError} If the session token is missing, blank, or not a string
+   * @throws {import('./core/errors').SecretFetcherPortError} If the extension HTTP port is invalid
+   * @throws {import('./core/errors').SecretFetcherResponseError} If the payload is `SecretBinary`,
+   * `SecretString` is not a string, or the response format is invalid
+   * @throws {import('strict-env-resolver').StrictEnvValidationError} If an environment variable value is invalid
+   * @throws {import('fetch-retrier').FetchRetrierHttpError} On non-retriable HTTP responses or after the last retriable attempt
+   * @throws {import('fetch-retrier').FetchRetrierNetworkError} On network failures after the last attempt
+   * @throws {import('fetch-retrier').FetchRetrierAbortError} On per-attempt timeout after the last attempt
+   * @throws {import('fetch-retrier').FetchRetrierInvalidOptionsError} If retries, timeoutMs, or baseBackoffMs are invalid
+   */
+  (name: string, options?: GetSecretValueStringOptions): Promise<string>;
 }
 
 /**
  * Fetches a secret value from the AWS Lambda Parameters and Secrets Extension (default localhost:2773).
  * If `extensionHttpPort` is not provided, uses `process.env.PARAMETERS_SECRETS_EXTENSION_HTTP_PORT`.
  * Uses retries with full jitter backoff for transient errors (fetch-retrier defaults and extension "not ready").
- * `format: 'binary'` returns decoded `SecretBinary`. Omitting `format` returns `SecretString` and rejects `SecretBinary`.
+ * `format: 'string'` or an omitted format returns `SecretString` text. `format: 'json'` parses JSON. `format: 'binary'` returns decoded `SecretBinary`.
  *
  * @param name - Secret name (identifier) to fetch
- * @param options - Port, version, timeout, retry, backoff, session token, and optional `format: 'binary'`
+ * @param options - Port, version, timeout, retry, backoff, session token, and optional `format`
  * @returns For `format: 'binary'`, `SecretBinary` decoded as `Uint8Array`.
- * Otherwise, for a string SecretString, valid JSON parsed as T, or the original string.
- * For SecretString that is already an array, object, number, or boolean, that value.
+ * For `format: 'json'`, parsed JSON. An array, object, number, or boolean already placed in `SecretString` is returned as T.
+ * For `format: 'string'` or an omitted format, `SecretString` text.
  * @throws {import('./core/errors').SecretFetcherSessionTokenError} If the session token is missing, blank, or not a string
  * @throws {import('./core/errors').SecretFetcherPortError} If the extension HTTP port is invalid
  * @throws {import('./core/errors').SecretFetcherResponseError} If the response format is invalid, or `format` does not match the populated field
@@ -143,10 +171,10 @@ interface GetSecretValue {
  * @throws {import('fetch-retrier').FetchRetrierAbortError} On per-attempt timeout after the last attempt
  * @throws {import('fetch-retrier').FetchRetrierInvalidOptionsError} If retries, timeoutMs, or baseBackoffMs are invalid
  */
-const getSecretValue = async <T = string>(
+const getSecretValue = async <T>(
   name: string,
-  options: GetSecretValueOptions | GetSecretValueBinaryOptions = {},
-): Promise<T | Uint8Array> => {
+  options: GetSecretValueStringOptions | GetSecretValueJsonOptions | GetSecretValueBinaryOptions = {},
+): Promise<string | T | Uint8Array> => {
   const {
     extensionHttpPort,
     versionId,
@@ -156,7 +184,8 @@ const getSecretValue = async <T = string>(
     baseBackoffMs = DEFAULT_BASE_BACKOFF_MS,
     sessionTokenProvider,
   } = options;
-  const format = 'format' in options ? options.format : undefined;
+  const requestedFormat = 'format' in options ? options.format : undefined;
+  const format = requestedFormat ?? SECRET_VALUE_FORMAT.STRING;
 
   const port = resolveExtensionHttpPort(extensionHttpPort);
   const sessionToken = await resolveAwsSessionToken(sessionTokenProvider);

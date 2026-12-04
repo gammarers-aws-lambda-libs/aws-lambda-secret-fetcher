@@ -59,6 +59,31 @@ const SECRET_BINARY_REQUIRES_BINARY_FORMAT = 'SecretBinary requires format binar
 /** Message thrown when format binary is used for a SecretString payload. */
 const BINARY_FORMAT_REQUIRES_SECRET_BINARY = 'format binary requires SecretBinary';
 
+/** Message thrown when format string receives a non-string SecretString. */
+const STRING_FORMAT_REQUIRES_TEXT = 'format string requires a string SecretString';
+
+/** Message thrown when format json receives text that is not JSON. */
+const JSON_FORMAT_REQUIRES_JSON = 'format json requires JSON SecretString';
+
+/**
+ * Fallback for `quietParse`. It is not a JSON value, so a returned match means parsing failed.
+ * `quietParse` returns this fallback instead of throwing.
+ */
+const INVALID_JSON = Symbol('invalid-secret-json');
+
+/**
+ * Ways `getSecretValue` reads an extension payload.
+ * Omitted format uses `string`.
+ */
+export const SECRET_VALUE_FORMAT = Object.freeze({
+  STRING: 'string',
+  JSON: 'json',
+  BINARY: 'binary',
+} as const);
+
+/** Format passed to `getSecretValue`. */
+export type SecretValueFormat = typeof SECRET_VALUE_FORMAT[keyof typeof SECRET_VALUE_FORMAT];
+
 type SecretStringKind = 'absent' | 'text' | 'parsed' | 'invalid';
 
 type SecretBinaryKind = 'absent' | 'text' | 'invalid';
@@ -66,45 +91,84 @@ type SecretBinaryKind = 'absent' | 'text' | 'invalid';
 /**
  * Reads a secret value from an extension JSON body.
  *
- * A string SecretString is parsed as JSON when possible. An array, object, number, or boolean
- * already parsed by the extension is returned as-is. `format: 'binary'` decodes SecretBinary
+ * `string` returns SecretString text. `json` parses that text, or returns an array, object,
+ * number, or boolean the extension already placed in SecretString. `binary` decodes SecretBinary
  * from standard base64. A null unused field is treated as absent.
  *
  * @param raw - JSON body from the extension
- * @param format - `binary` reads SecretBinary. When omitted, SecretString is required
- * @returns Parsed JSON, the original string, an already parsed JSON value, or decoded binary bytes
+ * @param format - Which secret field to read
+ * @returns Secret text, parsed JSON, or decoded binary bytes
  * @throws {SecretFetcherResponseError} If the body is not a secret, or format does not match the populated field
  * @throws {SecretFetcherBinaryError} If SecretBinary is not standard base64
  */
-export const readSecretValue = <T>(raw: unknown, format?: 'binary'): T | Uint8Array => {
+export const readSecretValue = <T>(raw: unknown, format: SecretValueFormat): string | T | Uint8Array => {
   if (!isSecretResponse(raw)) {
     throw new SecretFetcherResponseError(INVALID_SECRET_RESPONSE);
   }
 
-  if (format === 'binary') {
+  if (format === SECRET_VALUE_FORMAT.BINARY) {
     return readBinarySecret(raw);
   }
 
-  return readTextSecret<T>(raw);
+  if (format === SECRET_VALUE_FORMAT.JSON) {
+    return readJsonSecret<T>(raw);
+  }
+
+  return readStringSecret(raw);
 };
 
 /**
- * Reads SecretString. SecretBinary is rejected so the caller does not receive Uint8Array.
+ * Returns SecretString text. JSON text stays text.
  *
  * @param raw - Extension response that already passed the shape check
- * @returns Parsed JSON, the original string, or an already parsed JSON value
- * @throws {SecretFetcherResponseError} If the payload is binary
+ * @returns SecretString text
+ * @throws {SecretFetcherResponseError} If the payload is binary or SecretString is not a string
  */
-const readTextSecret = <T>(raw: SecretResponse): T => {
+const readStringSecret = (raw: SecretResponse): string => {
   if (!isStringSecret(raw)) {
     throw new SecretFetcherResponseError(SECRET_BINARY_REQUIRES_BINARY_FORMAT);
   }
 
-  if (typeof raw.SecretString === 'string') {
-    return quietParse<T>(raw.SecretString, raw.SecretString as T);
+  if (typeof raw.SecretString !== 'string') {
+    throw new SecretFetcherResponseError(STRING_FORMAT_REQUIRES_TEXT);
   }
 
-  return raw.SecretString as T;
+  return raw.SecretString;
+};
+
+/**
+ * Parses SecretString as JSON. An array, object, number, or boolean already parsed by the extension is returned as-is.
+ *
+ * @param raw - Extension response that already passed the shape check
+ * @returns Parsed JSON value
+ * @throws {SecretFetcherResponseError} If the payload is binary or the text is not JSON
+ */
+const readJsonSecret = <T>(raw: SecretResponse): T => {
+  if (!isStringSecret(raw)) {
+    throw new SecretFetcherResponseError(SECRET_BINARY_REQUIRES_BINARY_FORMAT);
+  }
+
+  if (typeof raw.SecretString !== 'string') {
+    return raw.SecretString as T;
+  }
+
+  return parseSecretJson<T>(raw.SecretString);
+};
+
+/**
+ * Parses secret text as JSON and drops prototype-pollution keys.
+ *
+ * @param text - SecretString text
+ * @returns Parsed JSON value
+ * @throws {SecretFetcherResponseError} If the text is not JSON
+ */
+const parseSecretJson = <T>(text: string): T => {
+  const parsed = quietParse<T | typeof INVALID_JSON>(text, INVALID_JSON);
+  if (parsed === INVALID_JSON) {
+    throw new SecretFetcherResponseError(JSON_FORMAT_REQUIRES_JSON);
+  }
+
+  return parsed;
 };
 
 /**

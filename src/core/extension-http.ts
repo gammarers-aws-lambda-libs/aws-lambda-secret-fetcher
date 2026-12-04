@@ -7,6 +7,18 @@ const AWS_SESSION_TOKEN_GUIDANCE =
   'where the runtime provides AWS_SESSION_TOKEN for the Parameters and Secrets Extension. ' +
   'Attach the extension layer and run your code as a Lambda function handler.';
 
+/** Message thrown when `sessionTokenProvider` returns a non-string. */
+const SESSION_TOKEN_PROVIDER_TYPE_MESSAGE = 'sessionTokenProvider must return a string';
+
+/** Message thrown when `sessionTokenProvider` returns a blank string. */
+const SESSION_TOKEN_PROVIDER_BLANK_MESSAGE = 'sessionTokenProvider returned a blank session token';
+
+/**
+ * Reads the Lambda session token for one extension request.
+ * Return a string or a promise of a string. The library does not cache the result.
+ */
+export type SessionTokenProvider = () => string | Promise<string>;
+
 /** Default local port of the Parameters and Secrets Lambda Extension. */
 const DEFAULT_EXTENSION_HTTP_PORT = 2773;
 /** Lowest valid TCP port number. */
@@ -52,14 +64,31 @@ export const buildGetSecretUrl = (
 /**
  * Resolves the AWS session token required by the Parameters and Secrets Extension.
  *
- * Lambda injects `AWS_SESSION_TOKEN` into the execution environment; it is sent as
- * `X-Aws-Parameters-Secrets-Token` on extension requests.
+ * Called on every fetch. The token is not cached, so a SnapStart restore can supply
+ * a fresh value through `sessionTokenProvider` or through `AWS_SESSION_TOKEN`.
+ * The token is sent as `X-Aws-Parameters-Secrets-Token`.
  *
+ * @param provider - Optional token source. When omitted, `AWS_SESSION_TOKEN` is read
  * @returns The non-empty session token
+ * @throws {SecretFetcherSessionTokenError} If the token is missing, blank, or not a string
+ * @throws {import('strict-env-resolver').StrictEnvValidationError} If `AWS_SESSION_TOKEN` is invalid
+ */
+export const resolveAwsSessionToken = async (provider?: SessionTokenProvider): Promise<string> => {
+  if (provider === undefined) {
+    return readEnvSessionToken();
+  }
+
+  return normalizeProvidedSessionToken(await provider());
+};
+
+/**
+ * Reads `AWS_SESSION_TOKEN` for one extension request.
+ *
+ * @returns The trimmed non-empty session token
  * @throws {SecretFetcherSessionTokenError} If `AWS_SESSION_TOKEN` is missing or blank
  * @throws {import('strict-env-resolver').StrictEnvValidationError} If `AWS_SESSION_TOKEN` is invalid
  */
-export const resolveAwsSessionToken = (): string => {
+const readEnvSessionToken = (): string => {
   try {
     return StrictEnvResolver.resolve('AWS_SESSION_TOKEN', StrictEnvType.String, { trim: true });
   } catch (e) {
@@ -73,6 +102,26 @@ export const resolveAwsSessionToken = (): string => {
     }
     throw e;
   }
+};
+
+/**
+ * Accepts a caller-supplied session token.
+ *
+ * @param token - Value returned by `sessionTokenProvider`
+ * @returns Trimmed non-empty session token
+ * @throws {SecretFetcherSessionTokenError} If `token` is not a non-empty string
+ */
+const normalizeProvidedSessionToken = (token: unknown): string => {
+  if (typeof token !== 'string') {
+    throw new SecretFetcherSessionTokenError(SESSION_TOKEN_PROVIDER_TYPE_MESSAGE);
+  }
+
+  const trimmed = token.trim();
+  if (trimmed.length === 0) {
+    throw new SecretFetcherSessionTokenError(SESSION_TOKEN_PROVIDER_BLANK_MESSAGE);
+  }
+
+  return trimmed;
 };
 
 /**

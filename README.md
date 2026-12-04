@@ -11,6 +11,7 @@ A TypeScript library that fetches secrets from AWS Secrets Manager through the [
 
 - Uses the local Lambda Extension HTTP API (no AWS SDK required)
 - Fails fast when `AWS_SESSION_TOKEN` is missing or blank
+- Resolves the session token on every fetch from `sessionTokenProvider`, or from `AWS_SESSION_TOKEN` when that option is omitted
 - Resolves the extension port from `extensionHttpPort`, then `PARAMETERS_SECRETS_EXTENSION_HTTP_PORT`, then `2773`
 - Retries timeouts, network errors, and transient HTTP responses, including the extension not-ready response
 - Parses JSON string secrets and returns other strings unchanged, including PEM text
@@ -21,9 +22,9 @@ A TypeScript library that fetches secrets from AWS Secrets Manager through the [
 
 ## How it works
 
-Run this library inside an AWS Lambda function that has the Parameters and Secrets Lambda Extension layer attached. `getSecretValue` reads `AWS_SESSION_TOKEN`, requests `http://localhost:{port}/secretsmanager/get`, and retries while the extension is not ready. The payload must contain exactly one secret value. `SecretString` may be a non-empty string, or an array, object, number, or boolean that the extension already parsed. `SecretBinary` may be a non-empty standard base64 string. The unused field may be omitted or null. A string is returned as parsed JSON when the text is JSON, and as the original string otherwise. An already parsed value is returned as-is. A binary secret is returned as `Uint8Array`.
+Run this library inside an AWS Lambda function that has the Parameters and Secrets Lambda Extension layer attached. On every call, `getSecretValue` resolves the session token from `sessionTokenProvider` or, when that option is omitted, from `AWS_SESSION_TOKEN`. It does not cache the token. It requests `http://localhost:{port}/secretsmanager/get`, and retries while the extension is not ready. The payload must contain exactly one secret value. `SecretString` may be a non-empty string, or an array, object, number, or boolean that the extension already parsed. `SecretBinary` may be a non-empty standard base64 string. The unused field may be omitted or null. A string is returned as parsed JSON when the text is JSON, and as the original string otherwise. An already parsed value is returned as-is. A binary secret is returned as `Uint8Array`.
 
-If `AWS_SESSION_TOKEN` is missing or blank, the call throws `SecretFetcherSessionTokenError` and does not contact the extension. Check a specific `SecretFetcher*Error` subclass before the `SecretFetcherError` base class.
+If the session token is missing or blank, the call throws `SecretFetcherSessionTokenError` and does not contact the extension. A `sessionTokenProvider` result that is not a string throws the same error. Check a specific `SecretFetcher*Error` subclass before the `SecretFetcherError` base class.
 
 ## Installation
 
@@ -99,6 +100,20 @@ const pending = await secretFetcher.getSecretValue('my-secret', {
 });
 ```
 
+SnapStart can refresh credentials after restore. Install `@aws-sdk/credential-providers` in the function and pass a `sessionTokenProvider` that reads the credential provider chain inside the callback. A provider created during init can keep a stale session token. A missing token throws `SecretFetcherSessionTokenError`.
+
+```typescript
+import { fromNodeProviderChain } from '@aws-sdk/credential-providers';
+import { secretFetcher } from 'aws-lambda-secret-fetcher';
+
+const rotated = await secretFetcher.getSecretValue('my-secret', {
+  sessionTokenProvider: async () => {
+    const { sessionToken } = await fromNodeProviderChain()();
+    return sessionToken ?? '';
+  },
+});
+```
+
 ## Options
 
 | Option | Type | Default | Description |
@@ -109,6 +124,7 @@ const pending = await secretFetcher.getSecretValue('my-secret', {
 | `timeoutMs` | `number` | `2000` | Request timeout in milliseconds per attempt |
 | `retries` | `number` | `3` | Maximum number of attempts (including the first request) |
 | `baseBackoffMs` | `number` | `300` | Base delay in milliseconds for backoff between retries |
+| `sessionTokenProvider` | `SessionTokenProvider` | read `AWS_SESSION_TOKEN` | Called on every fetch. Return the Lambda session token. A blank or non-string result throws `SecretFetcherSessionTokenError`. Exceptions from the provider propagate. |
 
 ## Requirements
 

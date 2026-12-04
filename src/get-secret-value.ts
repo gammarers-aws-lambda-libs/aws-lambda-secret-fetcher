@@ -3,8 +3,11 @@ import {
   buildGetSecretUrl,
   resolveAwsSessionToken,
   resolveExtensionHttpPort,
+  type SessionTokenProvider,
 } from './core/extension-http';
 import { readSecretValue } from './core/secret-response';
+
+export type { SessionTokenProvider };
 
 /**
  * HTTP status the extension returns while it is still starting.
@@ -54,6 +57,14 @@ export interface GetSecretValueOptions {
   retries?: number;
   /** Base delay in milliseconds for backoff between retries. Default: 300 */
   baseBackoffMs?: number;
+  /**
+   * Supplies the Lambda session token for `X-Aws-Parameters-Secrets-Token`.
+   * Invoked on every `getSecretValue` call. The result is not cached.
+   * When omitted, `AWS_SESSION_TOKEN` is read on that call.
+   * A blank or non-string result throws `SecretFetcherSessionTokenError`.
+   * An exception from the provider propagates to the caller.
+   */
+  sessionTokenProvider?: SessionTokenProvider;
 }
 
 /**
@@ -62,11 +73,11 @@ export interface GetSecretValueOptions {
  * Uses retries with full jitter backoff for transient errors (fetch-retrier defaults and extension "not ready").
  *
  * @param name - Secret name (identifier) to fetch
- * @param options - Optional port, version, timeout, retry, and backoff settings
+ * @param options - Optional port, version, timeout, retry, backoff, and session token settings
  * @returns For a string SecretString, valid JSON parsed as T, otherwise the original string.
  * For SecretString that is already an array, object, number, or boolean, that value.
  * For SecretBinary, the base64 payload decoded as Uint8Array.
- * @throws {import('./core/errors').SecretFetcherSessionTokenError} If `AWS_SESSION_TOKEN` is unset or blank
+ * @throws {import('./core/errors').SecretFetcherSessionTokenError} If the session token is missing, blank, or not a string
  * @throws {import('./core/errors').SecretFetcherPortError} If the extension HTTP port is invalid
  * @throws {import('./core/errors').SecretFetcherResponseError} If the response format is invalid
  * @throws {import('./core/errors').SecretFetcherBinaryError} If SecretBinary is not standard base64
@@ -84,10 +95,11 @@ const getSecretValue = async <T = string>(name: string, options: GetSecretValueO
     timeoutMs = DEFAULT_TIMEOUT_MS,
     retries = DEFAULT_RETRIES,
     baseBackoffMs = DEFAULT_BASE_BACKOFF_MS,
+    sessionTokenProvider,
   } = options;
 
   const port = resolveExtensionHttpPort(extensionHttpPort);
-  const sessionToken = resolveAwsSessionToken();
+  const sessionToken = await resolveAwsSessionToken(sessionTokenProvider);
   const url = buildGetSecretUrl(port, name, versionId, versionStage);
 
   const requestOptions: RequestOptions = {

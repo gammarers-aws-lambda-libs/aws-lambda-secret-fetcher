@@ -14,7 +14,9 @@ export abstract class SecretFetcherError extends Error {
 }
 
 /**
- * Thrown when `AWS_SESSION_TOKEN` is missing or blank outside Lambda.
+ * Thrown when the Lambda session token is missing, blank, or not a string.
+ * The default source is `AWS_SESSION_TOKEN`. A `sessionTokenProvider` result
+ * that is blank or not a string also throws this error.
  */
 export class SecretFetcherSessionTokenError extends SecretFetcherError {
   override readonly name: string = 'SecretFetcherSessionTokenError';

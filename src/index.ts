@@ -5,4 +5,10 @@ export {
   SecretFetcherResponseError,
   SecretFetcherSessionTokenError,
 } from './core/errors';
-export { secretFetcher, type GetSecretValueOptions, type SessionTokenProvider } from './get-secret-value';
+export {
+  secretFetcher,
+  type GetSecretValueBinaryOptions,
+  type GetSecretValueOptions,
+  type SecretValueFormat,
+  type SessionTokenProvider,
+} from './get-secret-value';

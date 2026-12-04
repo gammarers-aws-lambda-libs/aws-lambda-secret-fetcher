@@ -266,7 +266,7 @@ describe('secretFetcher.getSecretValue', () => {
       }),
     });
 
-    const result = await secretFetcher.getSecretValue('test-secret');
+    const result = await secretFetcher.getSecretValue('test-secret', { format: 'binary' });
     expect(result).toEqual(new Uint8Array([0x00, 0x01, 0xff, 0x10]));
   });
 
@@ -282,7 +282,7 @@ describe('secretFetcher.getSecretValue', () => {
       }),
     });
 
-    const result = await secretFetcher.getSecretValue('test-secret');
+    const result = await secretFetcher.getSecretValue('test-secret', { format: 'binary' });
     expect(result).toEqual(Uint8Array.from(Buffer.from('{"a":1}', 'utf8')));
   });
 
@@ -343,8 +343,39 @@ describe('secretFetcher.getSecretValue', () => {
       }),
     });
 
-    const result = await secretFetcher.getSecretValue('test-secret');
+    const result = await secretFetcher.getSecretValue('test-secret', { format: 'binary' });
     expect(result).toEqual(new Uint8Array([0x00, 0x01, 0xff, 0x10]));
+  });
+
+  test('should throw when a binary secret is read without format', async () => {
+    const encoded = Buffer.from([0x00, 0x01, 0xff, 0x10]).toString('base64');
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ARN: 'arn:aws:secretsmanager:us-east-1:123456789012:secret:test',
+        Name: 'test-secret',
+        SecretBinary: encoded,
+      }),
+    });
+
+    const error = await secretFetcher.getSecretValue('test-secret').catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(SecretFetcherResponseError);
+    expect(error).toMatchObject({ message: 'SecretBinary requires format binary' });
+  });
+
+  test('should throw when format is binary and SecretString is set', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ARN: 'arn:aws:secretsmanager:us-east-1:123456789012:secret:test',
+        Name: 'test-secret',
+        SecretString: 'plain-secret-value',
+      }),
+    });
+
+    const error = await secretFetcher.getSecretValue('test-secret', { format: 'binary' }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(SecretFetcherResponseError);
+    expect(error).toMatchObject({ message: 'format binary requires SecretBinary' });
   });
 
   test('should throw when both SecretString and SecretBinary are null', async () => {
@@ -451,7 +482,7 @@ describe('secretFetcher.getSecretValue', () => {
       }),
     });
 
-    await expect(secretFetcher.getSecretValue('test-secret')).rejects.toThrow(SecretFetcherBinaryError);
+    await expect(secretFetcher.getSecretValue('test-secret', { format: 'binary' })).rejects.toThrow(SecretFetcherBinaryError);
   });
 
   test('should throw on invalid response format', async () => {

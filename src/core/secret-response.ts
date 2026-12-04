@@ -53,6 +53,12 @@ const STANDARD_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+
 /** Message thrown when the extension payload is not a secret. */
 const INVALID_SECRET_RESPONSE = 'Invalid secret response format';
 
+/** Message thrown when SecretBinary is read without format binary. */
+const SECRET_BINARY_REQUIRES_BINARY_FORMAT = 'SecretBinary requires format binary';
+
+/** Message thrown when format binary is used for a SecretString payload. */
+const BINARY_FORMAT_REQUIRES_SECRET_BINARY = 'format binary requires SecretBinary';
+
 type SecretStringKind = 'absent' | 'text' | 'parsed' | 'invalid';
 
 type SecretBinaryKind = 'absent' | 'text' | 'invalid';
@@ -61,25 +67,57 @@ type SecretBinaryKind = 'absent' | 'text' | 'invalid';
  * Reads a secret value from an extension JSON body.
  *
  * A string SecretString is parsed as JSON when possible. An array, object, number, or boolean
- * already parsed by the extension is returned as-is. Binary secrets are decoded from standard base64.
- * A null unused field is treated as absent.
+ * already parsed by the extension is returned as-is. `format: 'binary'` decodes SecretBinary
+ * from standard base64. A null unused field is treated as absent.
  *
  * @param raw - JSON body from the extension
+ * @param format - `binary` reads SecretBinary. When omitted, SecretString is required
  * @returns Parsed JSON, the original string, an already parsed JSON value, or decoded binary bytes
- * @throws {SecretFetcherResponseError} If the body is not a string, parsed JSON, or binary secret
+ * @throws {SecretFetcherResponseError} If the body is not a secret, or format does not match the populated field
  * @throws {SecretFetcherBinaryError} If SecretBinary is not standard base64
  */
-export const readSecretValue = <T>(raw: unknown): T | Uint8Array => {
+export const readSecretValue = <T>(raw: unknown, format?: 'binary'): T | Uint8Array => {
   if (!isSecretResponse(raw)) {
     throw new SecretFetcherResponseError(INVALID_SECRET_RESPONSE);
   }
 
-  if (isStringSecret(raw)) {
-    if (typeof raw.SecretString === 'string') {
-      return quietParse<T>(raw.SecretString, raw.SecretString as T);
-    }
+  if (format === 'binary') {
+    return readBinarySecret(raw);
+  }
 
-    return raw.SecretString as T;
+  return readTextSecret<T>(raw);
+};
+
+/**
+ * Reads SecretString. SecretBinary is rejected so the caller does not receive Uint8Array.
+ *
+ * @param raw - Extension response that already passed the shape check
+ * @returns Parsed JSON, the original string, or an already parsed JSON value
+ * @throws {SecretFetcherResponseError} If the payload is binary
+ */
+const readTextSecret = <T>(raw: SecretResponse): T => {
+  if (!isStringSecret(raw)) {
+    throw new SecretFetcherResponseError(SECRET_BINARY_REQUIRES_BINARY_FORMAT);
+  }
+
+  if (typeof raw.SecretString === 'string') {
+    return quietParse<T>(raw.SecretString, raw.SecretString as T);
+  }
+
+  return raw.SecretString as T;
+};
+
+/**
+ * Decodes SecretBinary. A string secret is rejected.
+ *
+ * @param raw - Extension response that already passed the shape check
+ * @returns Decoded secret bytes
+ * @throws {SecretFetcherResponseError} If the payload is SecretString
+ * @throws {SecretFetcherBinaryError} If SecretBinary is not standard base64
+ */
+const readBinarySecret = (raw: SecretResponse): Uint8Array => {
+  if (isStringSecret(raw)) {
+    throw new SecretFetcherResponseError(BINARY_FORMAT_REQUIRES_SECRET_BINARY);
   }
 
   return decodeSecretBinary(raw.SecretBinary);

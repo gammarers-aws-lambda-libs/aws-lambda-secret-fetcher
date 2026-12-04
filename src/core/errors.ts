@@ -46,7 +46,8 @@ export class SecretFetcherPortError extends SecretFetcherError {
 }
 
 /**
- * Thrown when the extension payload is not a string, parsed JSON, or binary secret.
+ * Thrown when the extension payload is not a string, parsed JSON, or binary secret,
+ * or when `format` does not match the populated secret field.
  */
 export class SecretFetcherResponseError extends SecretFetcherError {
   override readonly name: string = 'SecretFetcherResponseError';

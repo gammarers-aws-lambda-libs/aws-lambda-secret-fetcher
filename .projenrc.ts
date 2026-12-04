@@ -13,12 +13,12 @@ const project = new ProjenTypeScriptProject({
     'fetcher',
   ],
   devDeps: [
-    '@gammarers/projen-projects@^0.5.10',
+    '@gammarers/projen-projects@^0.8.3',
   ],
   deps: [
-    'fetch-retrier@^0.7.1',
-    'strict-env-resolver@^0.9.0',
-    'quiet-json-parser@^0.3.1',
+    'fetch-retrier@^0.9.0',
+    'quiet-json-parser@^0.5.2',
+    'strict-env-resolver@^0.10.0',
   ],
   releaseToNpm: true,
   npmTrustedPublishing: true,

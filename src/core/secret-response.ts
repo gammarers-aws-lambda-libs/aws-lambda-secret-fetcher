@@ -53,6 +53,37 @@ const STANDARD_BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+
 /** Message thrown when the extension payload is not a secret. */
 const INVALID_SECRET_RESPONSE = 'Invalid secret response format';
 
+/** Message thrown when SecretBinary is read without format binary. */
+const SECRET_BINARY_REQUIRES_BINARY_FORMAT = 'SecretBinary requires format binary';
+
+/** Message thrown when format binary is used for a SecretString payload. */
+const BINARY_FORMAT_REQUIRES_SECRET_BINARY = 'format binary requires SecretBinary';
+
+/** Message thrown when format string receives a non-string SecretString. */
+const STRING_FORMAT_REQUIRES_TEXT = 'format string requires a string SecretString';
+
+/** Message thrown when format json receives text that is not JSON. */
+const JSON_FORMAT_REQUIRES_JSON = 'format json requires JSON SecretString';
+
+/**
+ * Fallback for `quietParse`. It is not a JSON value, so a returned match means parsing failed.
+ * `quietParse` returns this fallback instead of throwing.
+ */
+const INVALID_JSON = Symbol('invalid-secret-json');
+
+/**
+ * Ways `getSecretValue` reads an extension payload.
+ * Omitted format uses `string`.
+ */
+export const SECRET_VALUE_FORMAT = Object.freeze({
+  STRING: 'string',
+  JSON: 'json',
+  BINARY: 'binary',
+} as const);
+
+/** Format passed to `getSecretValue`. */
+export type SecretValueFormat = typeof SECRET_VALUE_FORMAT[keyof typeof SECRET_VALUE_FORMAT];
+
 type SecretStringKind = 'absent' | 'text' | 'parsed' | 'invalid';
 
 type SecretBinaryKind = 'absent' | 'text' | 'invalid';
@@ -60,26 +91,98 @@ type SecretBinaryKind = 'absent' | 'text' | 'invalid';
 /**
  * Reads a secret value from an extension JSON body.
  *
- * A string SecretString is parsed as JSON when possible. An array, object, number, or boolean
- * already parsed by the extension is returned as-is. Binary secrets are decoded from standard base64.
- * A null unused field is treated as absent.
+ * `string` returns SecretString text. `json` parses that text, or returns an array, object,
+ * number, or boolean the extension already placed in SecretString. `binary` decodes SecretBinary
+ * from standard base64. A null unused field is treated as absent.
  *
  * @param raw - JSON body from the extension
- * @returns Parsed JSON, the original string, an already parsed JSON value, or decoded binary bytes
- * @throws {SecretFetcherResponseError} If the body is not a string, parsed JSON, or binary secret
+ * @param format - Which secret field to read
+ * @returns Secret text, parsed JSON, or decoded binary bytes
+ * @throws {SecretFetcherResponseError} If the body is not a secret, or format does not match the populated field
  * @throws {SecretFetcherBinaryError} If SecretBinary is not standard base64
  */
-export const readSecretValue = <T>(raw: unknown): T | Uint8Array => {
+export const readSecretValue = <T>(raw: unknown, format: SecretValueFormat): string | T | Uint8Array => {
   if (!isSecretResponse(raw)) {
     throw new SecretFetcherResponseError(INVALID_SECRET_RESPONSE);
   }
 
-  if (isStringSecret(raw)) {
-    if (typeof raw.SecretString === 'string') {
-      return quietParse<T>(raw.SecretString, raw.SecretString as T);
-    }
+  if (format === SECRET_VALUE_FORMAT.BINARY) {
+    return readBinarySecret(raw);
+  }
 
+  if (format === SECRET_VALUE_FORMAT.JSON) {
+    return readJsonSecret<T>(raw);
+  }
+
+  return readStringSecret(raw);
+};
+
+/**
+ * Returns SecretString text. JSON text stays text.
+ *
+ * @param raw - Extension response that already passed the shape check
+ * @returns SecretString text
+ * @throws {SecretFetcherResponseError} If the payload is binary or SecretString is not a string
+ */
+const readStringSecret = (raw: SecretResponse): string => {
+  if (!isStringSecret(raw)) {
+    throw new SecretFetcherResponseError(SECRET_BINARY_REQUIRES_BINARY_FORMAT);
+  }
+
+  if (typeof raw.SecretString !== 'string') {
+    throw new SecretFetcherResponseError(STRING_FORMAT_REQUIRES_TEXT);
+  }
+
+  return raw.SecretString;
+};
+
+/**
+ * Parses SecretString as JSON. An array, object, number, or boolean already parsed by the extension is returned as-is.
+ *
+ * @param raw - Extension response that already passed the shape check
+ * @returns Parsed JSON value
+ * @throws {SecretFetcherResponseError} If the payload is binary or the text is not JSON
+ */
+const readJsonSecret = <T>(raw: SecretResponse): T => {
+  if (!isStringSecret(raw)) {
+    throw new SecretFetcherResponseError(SECRET_BINARY_REQUIRES_BINARY_FORMAT);
+  }
+
+  if (typeof raw.SecretString !== 'string') {
+    // The extension already parsed this JSON value. The caller type parameter is T.
     return raw.SecretString as T;
+  }
+
+  return parseSecretJson<T>(raw.SecretString);
+};
+
+/**
+ * Parses secret text as JSON and drops prototype-pollution keys.
+ *
+ * @param text - SecretString text
+ * @returns Parsed JSON value
+ * @throws {SecretFetcherResponseError} If the text is not JSON
+ */
+const parseSecretJson = <T>(text: string): T => {
+  const parsed = quietParse<T | typeof INVALID_JSON>(text, INVALID_JSON);
+  if (parsed === INVALID_JSON) {
+    throw new SecretFetcherResponseError(JSON_FORMAT_REQUIRES_JSON);
+  }
+
+  return parsed;
+};
+
+/**
+ * Decodes SecretBinary. A string secret is rejected.
+ *
+ * @param raw - Extension response that already passed the shape check
+ * @returns Decoded secret bytes
+ * @throws {SecretFetcherResponseError} If the payload is SecretString
+ * @throws {SecretFetcherBinaryError} If SecretBinary is not standard base64
+ */
+const readBinarySecret = (raw: SecretResponse): Uint8Array => {
+  if (isStringSecret(raw)) {
+    throw new SecretFetcherResponseError(BINARY_FORMAT_REQUIRES_SECRET_BINARY);
   }
 
   return decodeSecretBinary(raw.SecretBinary);
@@ -167,6 +270,7 @@ const isSecretResponse = (value: unknown): value is SecretResponse => {
     return false;
   }
 
+  // value is a non-null object. Read its fields as unknown before the shape check decides the guard.
   const record = value as Record<string, unknown>;
 
   if (typeof record.Name !== 'string' || typeof record.ARN !== 'string') {

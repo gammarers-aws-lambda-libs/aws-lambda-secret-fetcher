@@ -2,7 +2,7 @@
   "dependencies": [
     {
       "name": "@gammarers/projen-projects",
-      "version": "^0.5.10",
+      "version": "^0.8.3",
       "type": "build"
     },
     {
@@ -80,17 +80,17 @@
     },
     {
       "name": "fetch-retrier",
-      "version": "^0.7.1",
+      "version": "^0.9.0",
       "type": "runtime"
     },
     {
       "name": "quiet-json-parser",
-      "version": "^0.3.1",
+      "version": "^0.5.2",
       "type": "runtime"
     },
     {
       "name": "strict-env-resolver",
-      "version": "^0.9.0",
+      "version": "^0.10.0",
       "type": "runtime"
     }
   ],

@@ -16,7 +16,7 @@ const project = new ProjenTypeScriptProject({
     '@gammarers/projen-projects@^0.5.10',
   ],
   deps: [
-    'fetch-retrier@^0.7.1',
+    'fetch-retrier@^0.9.0',
     'quiet-json-parser@^0.3.1',
     'strict-env-resolver@^0.9.0',
   ],

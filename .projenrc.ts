@@ -17,7 +17,7 @@ const project = new ProjenTypeScriptProject({
   ],
   deps: [
     'fetch-retrier@^0.9.0',
-    'quiet-json-parser@^0.3.1',
+    'quiet-json-parser@^0.5.2',
     'strict-env-resolver@^0.9.0',
   ],
   releaseToNpm: true,
